@@ -5,11 +5,11 @@ Aurelia Guy
 Benjamin Recht 
 '''
 
-import parser
+import argparse
 import time
 import os
 import numpy as np
-import gym
+import gymnasium as gym
 import logz
 import ray
 import utils
@@ -407,7 +407,7 @@ if __name__ == '__main__':
     parser.add_argument('--filter', type=str, default='MeanStdFilter')
 
     local_ip = socket.gethostbyname(socket.gethostname())
-    ray.init(redis_address= local_ip + ':6379')
+    ray.init(local_ip + ':6379')
     
     args = parser.parse_args()
     params = vars(args)
