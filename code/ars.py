@@ -15,7 +15,6 @@ import ray
 import utils
 import optimizers
 from policies import *
-import socket
 from shared_noise import *
 
 @ray.remote
@@ -33,7 +32,8 @@ class Worker(object):
 
         # initialize OpenAI environment for each worker
         self.env = gym.make(env_name)
-        self.env.seed(env_seed)
+        self.env.reset(seed=env_seed)
+        self.env.action_space.seed(env_seed)
 
         # each worker gets access to the shared noise table
         # with independent random streams for sampling
@@ -69,10 +69,11 @@ class Worker(object):
         total_reward = 0.
         steps = 0
 
-        ob = self.env.reset()
+        ob, _ = self.env.reset()
         for i in range(rollout_length):
             action = self.policy.act(ob)
-            ob, reward, done, _ = self.env.step(action)
+            ob, reward, terminated, truncated, _ = self.env.step(action)
+            done = terminated or truncated
             steps += 1
             total_reward += (reward - shift)
             if done:
@@ -99,7 +100,7 @@ class Worker(object):
 
                 # for evaluation we do not shift the rewards (shift = 0) and we use the
                 # default rollout length (1000 for the MuJoCo locomotion tasks)
-                reward, r_steps = self.rollout(shift = 0., rollout_length = self.env.spec.timestep_limit)
+                reward, r_steps = self.rollout(shift = 0., rollout_length = self.env.spec.max_episode_steps)
                 rollout_rewards.append(reward)
                 
             else:
@@ -144,7 +145,7 @@ class ARSLearner(object):
     Object class implementing the ARS algorithm.
     """
 
-    def __init__(self, env_name='HalfCheetah-v1',
+    def __init__(self, env_name='HalfCheetah-v4',
                  policy_params=None,
                  num_workers=32, 
                  num_deltas=320, 
@@ -219,7 +220,7 @@ class ARSLearner(object):
         policy_id = ray.put(self.w_policy)
 
         t1 = time.time()
-        num_rollouts = int(num_deltas / self.num_workers)
+        num_rollouts = int(num_deltas) # / self.num_workers) // add back if ever needed
             
         # parallel generation of rollouts
         rollout_ids_one = [worker.do_rollouts.remote(policy_id,
@@ -230,7 +231,7 @@ class ARSLearner(object):
         rollout_ids_two = [worker.do_rollouts.remote(policy_id,
                                                  num_rollouts = 1,
                                                  shift = self.shift,
-                                                 evaluate=evaluate) for worker in self.workers[:(num_deltas % self.num_workers)]]
+                                                 evaluate=evaluate) for worker in self.workers[:(num_deltas)]] # % self.num_workers)]] //add back if ever needed
 
         # gather results 
         results_one = ray.get(rollout_ids_one)
@@ -386,19 +387,19 @@ def run_ars(params):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--env_name', type=str, default='HalfCheetah-v1')
+    parser.add_argument('--env_name', type=str, default='HalfCheetah-v4')
     parser.add_argument('--n_iter', '-n', type=int, default=1000)
     parser.add_argument('--n_directions', '-nd', type=int, default=8)
     parser.add_argument('--deltas_used', '-du', type=int, default=8)
     parser.add_argument('--step_size', '-s', type=float, default=0.02)
     parser.add_argument('--delta_std', '-std', type=float, default=.03)
-    parser.add_argument('--n_workers', '-e', type=int, default=0) #
+    parser.add_argument('--n_workers', '-e', type=int, default=4) #
     parser.add_argument('--rollout_length', '-r', type=int, default=1000)
 
-    # for Swimmer-v1 and HalfCheetah-v1 use shift = 0
+    # for Swimmer-v1 and HalfCheetah-v4 use shift = 0
     # for Hopper-v1, Walker2d-v1, and Ant-v1 use shift = 1
     # for Humanoid-v1 used shift = 5
-    parser.add_argument('--shift', type=float, default=1)
+    parser.add_argument('--shift', type=float, default=0)
     parser.add_argument('--seed', type=int, default=237)
     parser.add_argument('--policy_type', type=str, default='linear')
     parser.add_argument('--dir_path', type=str, default='data')
@@ -406,8 +407,7 @@ if __name__ == '__main__':
     # for ARS V1 use filter = 'NoFilter'
     parser.add_argument('--filter', type=str, default='MeanStdFilter')
 
-    local_ip = socket.gethostbyname(socket.gethostname())
-    ray.init(local_ip + ':6379')
+    ray.init()
     
     args = parser.parse_args()
     params = vars(args)
